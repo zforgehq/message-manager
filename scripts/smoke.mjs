@@ -7,6 +7,8 @@
 //   param (o resto da aplicação, inclusive relatórios com contagens e monitores de resumo, segue funcionando)
 // e de um acesso criado com `pnpm access create smoke`, passado em MM_KEY_ID e MM_SECRET_KEY.
 // Rodar: MM_KEY_ID=... MM_SECRET_KEY=... node scripts/smoke.mjs   (~2 min por causa do monitor de silêncio)
+// Contra o docker compose: copie scripts/ para o contêiner da API e rode lá com MM_BASE=http://127.0.0.1:3000
+// (o monitor de webhook chama 127.0.0.1:3918, que precisa ser o mesmo host da API).
 import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import { createRequire } from 'node:module';
@@ -15,7 +17,8 @@ const require = createRequire(import.meta.url);
 const { tesseraHeaders } = require('./tessera-sign.js');
 const { createHmacFetch } = require('@zforgehq/tessera');
 
-const BASE = 'http://127.0.0.1:3917';
+// MM_BASE muda o endereço (ex.: dentro do contêiner da API, http://127.0.0.1:3000).
+const BASE = process.env.MM_BASE ?? 'http://127.0.0.1:3917';
 const KEY_ID = process.env.MM_KEY_ID, SECRET = process.env.MM_SECRET_KEY;
 if (!KEY_ID || !SECRET) throw new Error('defina MM_KEY_ID e MM_SECRET_KEY (pnpm access create smoke)');
 const ANA = '5534988887777', BIA = '5534977776666', OWNER = '5534999990000', STRANGER = '5511900001111';
