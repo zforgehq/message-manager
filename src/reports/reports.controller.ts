@@ -2,11 +2,19 @@ import { Body, Controller, Param, Post } from '@nestjs/common';
 import { z } from 'zod';
 import { waIdSchema } from '../common/phone';
 import { parse } from '../common/zod';
+import { AI_PROVIDER_IDS } from '../config';
+
+/** Escolha opcional de IA por pedido; sem ela, vale AI_PROVIDER e o modelo padrão do provedor. */
+const aiChoice = {
+  provider: z.enum(AI_PROVIDER_IDS).optional(),
+  model: z.string().min(1).max(100).optional(),
+};
 import { ReportsService } from './reports.service';
 
 const summaryBody = z.object({
   since: z.coerce.date().optional(),
   until: z.coerce.date().optional(),
+  ...aiChoice,
 }).default({});
 
 const reportBody = z.object({
@@ -15,6 +23,7 @@ const reportBody = z.object({
   waIds: z.array(waIdSchema).max(500).optional(),
   /** false: só estatísticas, sem chamar a IA. */
   ai: z.boolean().default(true),
+  ...aiChoice,
 }).default({ ai: true });
 
 @Controller('reports')

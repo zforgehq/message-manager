@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
-import { ClaudeService } from '../ai/claude.service';
+import { AiChoice, AiService } from '../ai/ai.service';
 import { formatLocal } from '../common/time';
 import { config } from '../config';
 import { displayName, ContactsRepository } from '../messages/contacts.repository';
@@ -37,6 +37,8 @@ export interface ConversationSummaryResult {
   messages: number;
   stats: ConversationStats;
   summary: ConversationSummary;
+  /** Provedor e modelo que geraram o resumo. */
+  generatedBy: { provider: string; model: string };
 }
 
 export interface PeriodReportResult {
@@ -45,6 +47,8 @@ export interface PeriodReportResult {
   totals: { conversations: number; inbound: number; outbound: number; failed: number; awaitingReply: number };
   conversations: (ConversationStats & { contact: string })[];
   ai: PeriodReport | null;
+  /** Provedor e modelo que geraram a parte de IA; null sem IA. */
+  generatedBy: { provider: string; model: string } | null;
 }
 
 @Injectable()
@@ -52,10 +56,10 @@ export class ReportsService {
   constructor(
     private readonly contacts: ContactsRepository,
     private readonly messages: MessagesRepository,
-    private readonly claude: ClaudeService,
+    private readonly ai: AiService,
   ) {}
 
-  async summarizeConversation(waId: string, opts: { since?: Date; until?: Date } = {}): Promise<ConversationSummaryResult> {
+  async summarizeConversation(waId: string, opts: { since?: Date; until?: Date } & AiChoice = {}): Promise<ConversationSummaryResult> {
     const contact = await this.contacts.get(waId);
     if (!contact) throw new NotFoundException('contato não encontrado');
     const until = opts.until ?? new Date();
@@ -63,15 +67,19 @@ export class ReportsService {
     const msgs = await this.messages.list(waId, { since, until, limit: 20_000 });
     if (!msgs.length) throw new NotFoundException('nenhuma mensagem com esse contato no período');
     const name = displayName(contact);
-    const summary = await this.claude.structured(
+    const r = await this.ai.structured(
       ConversationSummary,
       `Resuma a conversa com ${name} entre ${formatLocal(since)} e ${formatLocal(until)}.`,
       renderTranscript(name, msgs, formatLocal),
+      { provider: opts.provider, model: opts.model },
     );
-    return { waId, contact: name, since, until, messages: msgs.length, stats: conversationStats(waId, msgs), summary };
+    return {
+      waId, contact: name, since, until, messages: msgs.length, stats: conversationStats(waId, msgs),
+      summary: r.data, generatedBy: { provider: r.provider, model: r.model },
+    };
   }
 
-  async periodReport(opts: { from?: Date; to?: Date; waIds?: string[]; ai: boolean }): Promise<PeriodReportResult> {
+  async periodReport(opts: { from?: Date; to?: Date; waIds?: string[]; ai: boolean } & AiChoice): Promise<PeriodReportResult> {
     const to = opts.to ?? new Date();
     const from = opts.from ?? new Date(to.getTime() - 7 * DAY);
     const owner = config().OWNER_WA_ID;
@@ -93,17 +101,21 @@ export class ReportsService {
     );
 
     let ai: PeriodReport | null = null;
+    let generatedBy: PeriodReportResult['generatedBy'] = null;
     if (opts.ai && msgs.length) {
       const material = conversations
         .map((c) => `## ${c.contact} (+${c.waId})\n${renderTranscript(c.contact, byContact.get(c.waId)!, formatLocal)}`)
         .join('\n\n');
-      ai = await this.claude.structured(
+      const r = await this.ai.structured(
         PeriodReport,
         `Faça o relatório das conversas entre ${formatLocal(from)} e ${formatLocal(to)}: ${totals.conversations} conversas, ${totals.inbound} mensagens recebidas e ${totals.outbound} enviadas.`,
         material,
+        { provider: opts.provider, model: opts.model },
       );
+      ai = r.data;
+      generatedBy = { provider: r.provider, model: r.model };
     }
-    return { from, to, totals, conversations, ai };
+    return { from, to, totals, conversations, ai, generatedBy };
   }
 }
 

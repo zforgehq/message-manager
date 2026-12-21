@@ -3,7 +3,8 @@
 //   WA_PHONE_NUMBER_ID=111  WA_APP_SECRET=segredo-do-app  WA_VERIFY_TOKEN=verificacao-1234567
 //   WA_DRY_RUN=true  OWNER_WA_ID=5534999990000  PORT=3917  MONITOR_WEBHOOK_SECRET=hook-secret
 //   MONITOR_SILENCE_CHECK_SECONDS=15  DISPATCH_PER_MINUTE=600
-//   ANTHROPIC_BASE_URL=http://127.0.0.1:9  (garante que nenhum resumo chame a IA de verdade)
+//   ANTHROPIC_BASE_URL=http://127.0.0.1:9 AI_PROVIDER=claude, sem OPENAI_API_KEY e GEMINI_API_KEY
+//   (garante que nenhum resumo chame a IA de verdade)
 // e de um acesso criado com `pnpm access create smoke`, passado em MM_KEY_ID e MM_SECRET_KEY.
 // Rodar: MM_KEY_ID=... MM_SECRET_KEY=... node scripts/smoke.mjs   (~2 min por causa do monitor de silêncio)
 import { createHmac } from 'node:crypto';
@@ -130,6 +131,13 @@ const rep = await api('POST', '/reports', { ai: false });
 check('relatório sem IA', rep.status === 201 && rep.json.totals.conversations === 1 && rep.json.totals.awaitingReply === 0, JSON.stringify(rep.json.totals));
 const sum = await api('POST', `/reports/conversations/${ANA}/summary`, {});
 check('resumo sem IA disponível falha com mensagem clara', sum.status === 502 && !/127\.0\.0\.1|dummy|ANTHROPIC/.test(JSON.stringify(sum.json)), JSON.stringify(sum.json));
+const prov = await api('GET', '/ai/providers');
+check('lista os provedores de IA sem segredos', prov.status === 200 && prov.json.default === 'claude' && prov.json.providers.length === 3
+  && !/dummy|sk-/.test(JSON.stringify(prov.json)), JSON.stringify(prov.json));
+const noKey = await api('POST', `/reports/conversations/${ANA}/summary`, { provider: 'openai' });
+check('provedor escolhido no pedido sem chave → 503 genérico', noKey.status === 503 && !/OPENAI|\.env/.test(JSON.stringify(noKey.json)), JSON.stringify(noKey.json));
+const badProv = await api('POST', '/reports', { provider: 'grok' });
+check('provedor desconhecido → 400', badProv.status === 400);
 
 // silêncio + saída + exclusão
 const sil = await api('POST', '/monitors', { name: 'Sem resposta', trigger: { type: 'silence', minutes: 1 }, action: { type: 'notify' } });

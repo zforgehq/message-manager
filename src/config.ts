@@ -11,6 +11,10 @@ if (existsSync(envFile)) {
   }
 }
 
+/** Provedores de IA disponíveis; cada um tem um adaptador em src/ai/providers. */
+export const AI_PROVIDER_IDS = ['claude', 'openai', 'gemini'] as const;
+export type AiProviderId = (typeof AI_PROVIDER_IDS)[number];
+
 const bool = (def: 'true' | 'false') => z.string().default(def).transform((v) => v === 'true');
 const digits = z.string().regex(/^\d{8,15}$/, 'use só dígitos com DDI, ex.: 5534999998888');
 
@@ -43,8 +47,35 @@ const schema = z.object({
   OWNER_NOTIFY_TEMPLATE: z.string().optional(),
   OWNER_NOTIFY_TEMPLATE_LANG: z.string().default('pt_BR'),
 
+  // ---------- IA (resumos e relatórios) ----------
+  /** Provedor usado quando o pedido não escolhe outro. */
+  AI_PROVIDER: z.enum(AI_PROVIDER_IDS).default('claude'),
+  /** Provedor de reserva quando o principal está fora do ar, sem crédito ou sem credencial. */
+  AI_FALLBACK_PROVIDER: z.enum(AI_PROVIDER_IDS).optional(),
+  /** Teto de tokens de saída por pedido (inclui o raciocínio em OpenAI e Gemini). */
+  AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(1024).default(16000),
+  /** Teto de caracteres de conversa por pedido; acima disso o pedido é recusado, não cortado. */
+  AI_MAX_INPUT_CHARS: z.coerce.number().int().min(1000).default(2_800_000),
+  AI_TIMEOUT_SECONDS: z.coerce.number().int().min(10).default(600),
+  AI_MAX_RETRIES: z.coerce.number().int().min(0).max(10).default(2),
+
+  /** Anthropic. Sem chave, o SDK tenta ANTHROPIC_AUTH_TOKEN e o perfil do `ant auth login`. */
+  ANTHROPIC_API_KEY: z.string().optional(),
   CLAUDE_MODEL: z.string().default('claude-opus-5-5'),
   CLAUDE_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+  /** Se o modelo recusar por política, a API da Anthropic tenta de novo no modelo reserva. */
+  CLAUDE_SERVER_FALLBACK: bool('true'),
+
+  /** OpenAI. OPENAI_BASE_URL aceita outro endpoint compatível com a Responses API. */
+  OPENAI_API_KEY: z.string().optional(),
+  OPENAI_BASE_URL: z.string().url().optional(),
+  OPENAI_MODEL: z.string().default('gpt-6.2-sol'),
+  OPENAI_REASONING_EFFORT: z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+
+  /** Google Gemini (chave do AI Studio). */
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().default('gemini-helium'),
+  GEMINI_THINKING_LEVEL: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh']).default('medium'),
 
   DISPATCH_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
   DISPATCH_MAX_RECIPIENTS: z.coerce.number().int().min(1).default(100),
@@ -63,7 +94,9 @@ export type AppConfig = z.infer<typeof schema>;
 let cached: AppConfig | null = null;
 export function config(): AppConfig {
   if (!cached) {
-    const r = schema.safeParse(process.env);
+    // Linha vazia no .env (FOO=) vale como não definida, para usar o padrão.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([, v]) => v !== ''));
+    const r = schema.safeParse(env);
     if (!r.success) {
       const lines = r.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`);
       throw new Error(`Configuração inválida no .env:\n${lines.join('\n')}`);
