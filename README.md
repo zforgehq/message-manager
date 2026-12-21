@@ -272,11 +272,13 @@ A API precisa ficar **sempre ligada**: a Meta entrega cada mensagem por webhook 
 # Na VPS (Docker instalado, domínio apontando para o IP, portas 80 e 443 abertas)
 git clone https://github.com/zforgehq/message-manager.git && cd message-manager
 cp .env.example .env && nano .env            # preencha, inclusive PUBLIC_HOST
-nano ~/.npmrc                                # token do GitHub Packages (o build lê como secret)
+nano ~/.npmrc                                # token do GitHub Packages escrito por extenso (o build lê como secret)
 docker compose --profile https up -d --build # API + Postgres + HTTPS automático (Caddy)
 docker compose exec api node dist/access/access.cli.js create eu
 docker compose --profile https --profile n8n up -d   # com o n8n (acesse por túnel SSH: ssh -L 5678:127.0.0.1:5678 vps)
 ```
+
+O `~/.npmrc` da VPS precisa ter `@zforgehq:registry=https://npm.pkg.github.com` e `//npm.pkg.github.com/:_authToken=<token>` com o token escrito: uma referência como `${GITHUB_PACKAGES_TOKEN}` não funciona, porque a variável não existe dentro do build. Sem domínio (para testar), suba sem o perfil `https`: a API fica em `127.0.0.1:3000` da máquina.
 
 No Railway: crie o serviço a partir do repositório (ele usa o `Dockerfile`), adicione as variáveis do `.env.example` com `DATABASE_URL` do Neon e `DATABASE_SSL=true`, e use a URL pública do serviço no webhook da Meta. O build precisa do secret `npmrc` com a linha do token do GitHub Packages: confira na documentação do Railway como expor uma variável como secret de build do Docker.
 

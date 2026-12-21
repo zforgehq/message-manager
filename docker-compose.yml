@@ -40,7 +40,11 @@ services:
     profiles: ["https"]
     image: caddy:2-alpine
     restart: unless-stopped
-    command: caddy reverse-proxy --from ${PUBLIC_HOST:?defina PUBLIC_HOST no .env} --to api:3000
+    # A checagem fica no contêiner: o compose interpola todos os serviços, mesmo os de perfil
+    # desligado, e um ${PUBLIC_HOST:?} aqui impediria subir a API sem domínio.
+    environment:
+      PUBLIC_HOST: ${PUBLIC_HOST:-}
+    command: ["sh", "-c", "test -n \"$$PUBLIC_HOST\" || { echo 'defina PUBLIC_HOST no .env'; exit 1; }; exec caddy reverse-proxy --from \"$$PUBLIC_HOST\" --to api:3000"]
     ports:
       - "80:80"
       - "443:443"

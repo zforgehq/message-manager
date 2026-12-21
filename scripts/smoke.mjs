@@ -122,8 +122,9 @@ check('envio com corpo inválido → 400', (await api('POST', '/messages', { to:
 // disparo
 const d = await api('POST', '/dispatches', { name: 'teste', template: { name: 'promo_dezembro', bodyParams: ['{nome}'] }, recipients: [ANA, STRANGER] });
 check('disparo enfileira 1 e pula quem não pode', d.status === 201 && d.json.queued === 1 && d.json.skipped[0]?.waId === STRANGER, JSON.stringify(d.json));
-await sleep(2500);
-let dd = await api('GET', `/dispatches/${d.json.id}`);
+// A fila confere itens novos a cada 3 s quando está parada.
+let dd;
+for (let i = 0; i < 20; i++) { await sleep(500); dd = await api('GET', `/dispatches/${d.json.id}`); if (dd.json.status === 'done') break; }
 check('disparo enviado e concluído', dd.json.status === 'done' && dd.json.items[0].status === 'sent', JSON.stringify(dd.json));
 const wamid = dd.json.items[0].wamid;
 await signed(JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: '111' }, statuses: [{ id: wamid, status: 'delivered', timestamp: '1', recipient_id: ANA }] } }] }] }));
