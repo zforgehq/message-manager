@@ -3,8 +3,8 @@
 //   WA_PHONE_NUMBER_ID=111  WA_APP_SECRET=segredo-do-app  WA_VERIFY_TOKEN=verificacao-1234567
 //   WA_DRY_RUN=true  OWNER_WA_ID=5534999990000  PORT=3917  MONITOR_WEBHOOK_SECRET=hook-secret
 //   MONITOR_SILENCE_CHECK_SECONDS=15  DISPATCH_PER_MINUTE=600
-//   AI_PROVIDER=openai, OPENAI_BASE_URL=http://127.0.0.1:9 com uma OPENAI_API_KEY falsa e sem GEMINI_API_KEY
-//   (garante que nenhum resumo chame a IA de verdade)
+//   sem OPENAI_API_KEY nem GEMINI_API_KEY: a IA fica desligada e o teste confere que só as análises
+//   param (o resto da aplicação, inclusive relatórios com contagens e monitores de resumo, segue funcionando)
 // e de um acesso criado com `pnpm access create smoke`, passado em MM_KEY_ID e MM_SECRET_KEY.
 // Rodar: MM_KEY_ID=... MM_SECRET_KEY=... node scripts/smoke.mjs   (~2 min por causa do monitor de silêncio)
 import { createHmac } from 'node:crypto';
@@ -104,6 +104,10 @@ const ownerMsgs = await api('GET', `/contacts/${OWNER}/messages`);
 const reply = ownerMsgs.json.find((m) => m.direction === 'out');
 check('comando /pendentes respondido ao dono, sem o próprio dono', reply?.text?.includes('Ana Souza') && !reply.text.includes('5534999990000'), reply?.text);
 check('comando do dono não dispara monitores', hooks.length === 1);
+await inbound(OWNER, '/relatorio', 'Eu');
+await sleep(1500);
+const relReply = (await api('GET', `/contacts/${OWNER}/messages`)).json.find((m) => m.direction === 'out' && /Relatório/.test(m.text ?? ''));
+check('/relatorio sem IA responde com as contagens', /1 conversas/.test(relReply?.text ?? '') && /Sem análise da IA/.test(relReply.text), relReply?.text);
 
 // envio avulso
 const sendOk = await api('POST', '/messages', { to: ANA, text: 'Claro, já te mando.' });
@@ -129,11 +133,14 @@ check('template gravado com {nome} trocado', anaMsgs.json.some((m) => m.text ===
 // relatórios
 const rep = await api('POST', '/reports', { ai: false });
 check('relatório sem IA', rep.status === 201 && rep.json.totals.conversations === 1 && rep.json.totals.awaitingReply === 0, JSON.stringify(rep.json.totals));
+const repAi = await api('POST', '/reports', {});
+check('relatório com IA pedida e sem chave sai com as contagens', repAi.status === 201 && repAi.json.totals.conversations === 1 && repAi.json.ai === null
+  && /não está configurada/.test(repAi.json.aiError ?? '') && !/OPENAI|GEMINI|\.env/.test(repAi.json.aiError), JSON.stringify({ ai: repAi.json.ai, aiError: repAi.json.aiError }));
 const sum = await api('POST', `/reports/conversations/${ANA}/summary`, {});
-check('resumo sem IA disponível falha com mensagem clara', sum.status === 502 && !/127\.0\.0\.1|dummy|OPENAI/.test(JSON.stringify(sum.json)), JSON.stringify(sum.json));
+check('resumo sem IA → 503 com mensagem genérica', sum.status === 503 && !/OPENAI|GEMINI|\.env/.test(JSON.stringify(sum.json)), JSON.stringify(sum.json));
 const prov = await api('GET', '/ai/providers');
-check('lista os provedores de IA sem segredos', prov.status === 200 && prov.json.default === 'openai' && prov.json.providers.length === 2
-  && !/dummy|sk-/.test(JSON.stringify(prov.json)), JSON.stringify(prov.json));
+check('lista os provedores de IA, nenhum configurado', prov.status === 200 && prov.json.default === 'openai' && prov.json.providers.length === 2
+  && prov.json.providers.every((p) => p.configured === false), JSON.stringify(prov.json));
 const noKey = await api('POST', `/reports/conversations/${ANA}/summary`, { provider: 'gemini' });
 check('provedor escolhido no pedido sem chave → 503 genérico', noKey.status === 503 && !/GEMINI|\.env/.test(JSON.stringify(noKey.json)), JSON.stringify(noKey.json));
 const badProv = await api('POST', '/reports', { provider: 'claude' });
@@ -141,6 +148,8 @@ check('provedor desconhecido → 400', badProv.status === 400);
 
 // silêncio + saída + exclusão
 const sil = await api('POST', '/monitors', { name: 'Sem resposta', trigger: { type: 'silence', minutes: 1 }, action: { type: 'notify' } });
+const silSum = await api('POST', '/monitors', { name: 'Resumo do silêncio', trigger: { type: 'silence', minutes: 1 }, action: { type: 'summary', hours: 1 } });
+check('monitor de resumo é criado mesmo sem IA', silSum.status === 201);
 await inbound(BIA, 'Alguém aí?', 'Bia');
 await inbound(ANA, 'PARAR', 'Ana Souza');
 await sleep(1500);
@@ -157,6 +166,9 @@ for (let i = 0; i < 12 && !silRuns.length; i++) { await sleep(10_000); silRuns =
 check('monitor de silêncio avisou o dono', silRuns.length === 1 && silRuns[0].status === 'ok' && silRuns[0].waId === BIA, JSON.stringify(silRuns));
 const ownerAfter = await api('GET', `/contacts/${OWNER}/messages`);
 check('aviso de silêncio chegou no número do dono', ownerAfter.json.some((m) => m.direction === 'out' && /Sem resposta.*Bia/s.test(m.text ?? '')));
+const sumRuns = (await api('GET', `/monitors/${silSum.json.id}/runs`)).json;
+check('monitor de resumo sem IA ainda avisa o dono', sumRuns.length === 1 && sumRuns[0].status === 'ok' && /sem resumo/.test(sumRuns[0].detail), JSON.stringify(sumRuns));
+check('aviso sem resumo traz a mensagem do contato', ownerAfter.json.some((m) => m.direction === 'out' && /Resumo do silêncio.*Alguém aí\?.*Sem resumo/s.test(m.text ?? '')));
 
 srv.close();
 console.log(failures ? `\n${failures} falha(s)` : '\ntudo certo');

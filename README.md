@@ -167,6 +167,14 @@ Os avisos para você saem como texto quando você falou com o número nas últim
 
 Os resumos e relatórios podem sair do **GPT** (OpenAI) ou do **Gemini** (Google). Os dois recebem o mesmo pedido (mesmo prompt de sistema, mesmo formato de resposta validado por schema) e devolvem o mesmo JSON, então trocar de um para outro não muda nada no resto da API.
 
+**A IA é opcional.** Sem `OPENAI_API_KEY` nem `GEMINI_API_KEY`, a aplicação sobe e funciona normalmente: recebe e grava mensagens, envia, faz disparos, roda monitores e comandos. Só as análises ficam de fora:
+
+| Onde | Sem IA |
+|---|---|
+| `POST /reports/conversations/:waId/summary` e `/resumo` | 503 com mensagem genérica |
+| `POST /reports` e `/relatorio` | saem com as contagens e quem aguarda resposta; `ai` vem `null` e `aiError` diz o motivo |
+| Monitor com ação `summary` | avisa o dono com a mensagem que disparou o monitor, sem o resumo |
+
 Cada provedor usa dois modelos: um **barato** para os resumos de conversa (rota de resumo, `/resumo` e monitores com a ação `summary`), que são frequentes e simples, e um **forte** para o relatório do período (rota de relatório e `/relatorio`), que é raro e precisa ordenar conversas por importância, achar pendências e levantar alertas.
 
 | Provedor | Resumos (barato) | Relatórios (forte) | Raciocínio |

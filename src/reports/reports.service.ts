@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
-import { AiChoice, AiService } from '../ai/ai.service';
+import { AiChoice, AiService, AiUnavailableError } from '../ai/ai.service';
 import { formatLocal } from '../common/time';
 import { config } from '../config';
 import { displayName, ContactsRepository } from '../messages/contacts.repository';
@@ -49,6 +49,8 @@ export interface PeriodReportResult {
   ai: PeriodReport | null;
   /** Provedor e modelo que geraram a parte de IA; null sem IA. */
   generatedBy: { provider: string; model: string } | null;
+  /** Por que a análise da IA não saiu, quando foi pedida e falhou. As contagens valem mesmo assim. */
+  aiError: string | null;
 }
 
 @Injectable()
@@ -103,21 +105,28 @@ export class ReportsService {
 
     let ai: PeriodReport | null = null;
     let generatedBy: PeriodReportResult['generatedBy'] = null;
+    let aiError: string | null = null;
     if (opts.ai && msgs.length) {
       const material = conversations
         .map((c) => `## ${c.contact} (+${c.waId})\n${renderTranscript(c.contact, byContact.get(c.waId)!, formatLocal)}`)
         .join('\n\n');
-      const r = await this.ai.structured(
-        'report',
-        PeriodReport,
-        `Faça o relatório das conversas entre ${formatLocal(from)} e ${formatLocal(to)}: ${totals.conversations} conversas, ${totals.inbound} mensagens recebidas e ${totals.outbound} enviadas.`,
-        material,
-        { provider: opts.provider, model: opts.model },
-      );
-      ai = r.data;
-      generatedBy = { provider: r.provider, model: r.model };
+      try {
+        const r = await this.ai.structured(
+          'report',
+          PeriodReport,
+          `Faça o relatório das conversas entre ${formatLocal(from)} e ${formatLocal(to)}: ${totals.conversations} conversas, ${totals.inbound} mensagens recebidas e ${totals.outbound} enviadas.`,
+          material,
+          { provider: opts.provider, model: opts.model },
+        );
+        ai = r.data;
+        generatedBy = { provider: r.provider, model: r.model };
+      } catch (e) {
+        // Sem IA o relatório sai só com as contagens, que não dependem dela.
+        if (!(e instanceof AiUnavailableError)) throw e;
+        aiError = e.message;
+      }
     }
-    return { from, to, totals, conversations, ai, generatedBy };
+    return { from, to, totals, conversations, ai, generatedBy, aiError };
   }
 }
 
@@ -143,6 +152,7 @@ export function reportToText(r: PeriodReportResult): string {
   } else {
     const waiting = r.conversations.filter((c) => c.awaitingReply).slice(0, 15);
     if (waiting.length) lines.push('', '*Aguardando resposta*', ...waiting.map((c) => `• ${c.contact}`));
+    if (r.aiError) lines.push('', `_Sem análise da IA: ${r.aiError}._`);
   }
   return lines.join('\n');
 }

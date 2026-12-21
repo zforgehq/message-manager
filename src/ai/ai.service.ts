@@ -49,11 +49,21 @@ export class AiService implements OnModuleInit {
 
   onModuleInit() {
     const c = config();
+    if (!this.available()) {
+      this.log.warn('nenhum provedor de IA com chave: resumos e análises ficam desligados; o resto da aplicação funciona normalmente');
+      return;
+    }
     for (const id of [c.AI_PROVIDER, c.AI_FALLBACK_PROVIDER]) {
       if (id && !this.registry.get(id).isConfigured()) {
         this.log.warn(`provedor de IA "${id}" sem credencial no .env; resumos com ele vão falhar`);
       }
     }
+  }
+
+  /** Algum provedor (o padrão ou o reserva) tem chave configurada. */
+  available(): boolean {
+    const c = config();
+    return [c.AI_PROVIDER, c.AI_FALLBACK_PROVIDER].some((id) => !!id && this.registry.get(id).isConfigured());
   }
 
   /** Pede uma resposta no formato do schema zod. */
@@ -86,7 +96,7 @@ export class AiService implements OnModuleInit {
     } catch (e) {
       const fallback = c.AI_FALLBACK_PROVIDER;
       if (!(e instanceof AiProviderError)) throw e;
-      this.log.error(e.message);
+      this.report(e);
       if (!e.canFallback || !fallback || fallback === primary) throw this.toHttp(e);
       this.log.warn(`tentando o provedor reserva "${fallback}"`);
       try {
@@ -94,7 +104,7 @@ export class AiService implements OnModuleInit {
         return this.logged(await this.registry.get(fallback).generate(request));
       } catch (e2) {
         if (!(e2 instanceof AiProviderError)) throw e2;
-        this.log.error(e2.message);
+        this.report(e2);
         throw this.toHttp(e2);
       }
     }
@@ -119,6 +129,12 @@ export class AiService implements OnModuleInit {
   private logged<T>(r: AiResult<T>): AiResult<T> {
     this.log.log(`${r.provider}/${r.model}: ${r.usage.inputTokens} tokens de entrada, ${r.usage.outputTokens} de saída`);
     return r;
+  }
+
+  /** IA sem chave é configuração esperada (aviso); as demais falhas são erro. */
+  private report(e: AiProviderError) {
+    if (e.failure === 'not_configured') this.log.warn(e.message);
+    else this.log.error(e.message);
   }
 
   private toHttp(e: AiProviderError): AiUnavailableError {

@@ -96,4 +96,11 @@ describe('AiService', () => {
   it('o registro exige um adaptador para cada provedor da configuração', () => {
     expect(() => new AiProviderRegistry([stub('openai')])).toThrow(/gemini/);
   });
+
+  it('available() diz se o padrão ou o reserva têm chave', () => {
+    expect(service({ openai: 'not_configured', gemini: 'not_configured' }).svc.available()).toBe(false);
+    expect(service({ openai: 'ok' }).svc.available()).toBe(true);
+    testEnv({ AI_FALLBACK_PROVIDER: 'gemini' });
+    expect(service({ openai: 'not_configured', gemini: 'ok' }).svc.available()).toBe(true);
+  });
 });

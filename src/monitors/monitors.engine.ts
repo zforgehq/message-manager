@@ -6,6 +6,7 @@ import { Contact, ContactsRepository, displayName } from '../messages/contacts.r
 import { MessagesRepository, StoredMessage } from '../messages/messages.repository';
 import { MessagesService } from '../messages/messages.service';
 import { NotifierService } from '../messages/notifier.service';
+import { AiUnavailableError } from '../ai/ai.service';
 import { personalize } from '../dispatch/dispatch.service';
 import { ReportsService, summaryToText } from '../reports/reports.service';
 import { actionOf, inCooldown, matchesMessage, Monitor } from './monitor.rules';
@@ -127,9 +128,19 @@ export class MonitorsEngine implements OnModuleInit, OnModuleDestroy {
       }
       case 'summary': {
         const since = new Date(Date.now() - action.hours * HOUR);
-        const result = await this.reports.summarizeConversation(contact.wa_id, { since });
-        await this.notifier.notifyOwner(`🔔 *${m.name}*\n${summaryToText(result)}`, 'monitor');
-        return 'resumo enviado ao dono';
+        try {
+          const result = await this.reports.summarizeConversation(contact.wa_id, { since });
+          await this.notifier.notifyOwner(`🔔 *${m.name}*\n${summaryToText(result)}`, 'monitor');
+          return 'resumo enviado ao dono';
+        } catch (e) {
+          // Sem IA o dono ainda recebe o aviso, com a mensagem que disparou o monitor.
+          if (!(e instanceof AiUnavailableError)) throw e;
+          await this.notifier.notifyOwner(
+            `🔔 *${m.name}*: ${name} (+${contact.wa_id})\n"${msg.text ?? `[${msg.type}]`}"\n_Sem resumo: ${e.message}._`,
+            'monitor',
+          );
+          return `aviso sem resumo enviado ao dono (${e.message})`;
+        }
       }
     }
   }
