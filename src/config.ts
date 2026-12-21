@@ -1,0 +1,83 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseEnv } from 'node:util';
+import { z } from 'zod';
+
+// Carrega o .env da raiz (sem sobrescrever variáveis já definidas no ambiente).
+const envFile = process.env.MM_ENV_FILE ?? join(__dirname, '..', '.env');
+if (existsSync(envFile)) {
+  for (const [k, v] of Object.entries(parseEnv(readFileSync(envFile, 'utf8')))) {
+    if (process.env[k] === undefined) process.env[k] = v;
+  }
+}
+
+const bool = (def: 'true' | 'false') => z.string().default(def).transform((v) => v === 'true');
+const digits = z.string().regex(/^\d{8,15}$/, 'use só dígitos com DDI, ex.: 5534999998888');
+
+const schema = z.object({
+  HOST: z.string().default('0.0.0.0'),
+  PORT: z.coerce.number().int().default(3000),
+  TZ_DISPLAY: z.string().default('America/Sao_Paulo'),
+
+  DATABASE_URL: z.string().url('DATABASE_URL deve ser uma URL postgres://'),
+  DATABASE_SSL: bool('false'),
+
+  /** Chave das rotas da API (header x-api-key). */
+  API_KEY: z.string().min(32, 'API_KEY precisa de pelo menos 32 caracteres'),
+  /** 32 bytes em base64 para cifrar o conteúdo das mensagens no banco. */
+  DATA_KEY: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'DATA_KEY deve ter 32 bytes em base64 (openssl rand -base64 32)'),
+
+  WA_API_VERSION: z.string().default('v24.0'),
+  WA_PHONE_NUMBER_ID: z.string().min(1),
+  WA_ACCESS_TOKEN: z.string().min(1),
+  WA_APP_SECRET: z.string().min(1),
+  WA_VERIFY_TOKEN: z.string().min(16, 'WA_VERIFY_TOKEN precisa de pelo menos 16 caracteres'),
+  /** true: não chama a Graph API; só registra no log (para testes locais). */
+  WA_DRY_RUN: bool('false'),
+
+  /** Seu número (dono): recebe avisos dos monitores e pode mandar comandos /resumo, /relatorio. */
+  OWNER_WA_ID: digits.optional(),
+  /** Template aprovado com 1 variável no corpo, usado para avisar o dono fora da janela de 24h. */
+  OWNER_NOTIFY_TEMPLATE: z.string().optional(),
+  OWNER_NOTIFY_TEMPLATE_LANG: z.string().default('pt_BR'),
+
+  CLAUDE_MODEL: z.string().default('claude-opus-5-5'),
+  CLAUDE_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
+
+  DISPATCH_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
+  DISPATCH_MAX_RECIPIENTS: z.coerce.number().int().min(1).default(100),
+  DISPATCH_WORKER_ENABLED: bool('true'),
+
+  MONITOR_WEBHOOK_SECRET: z.string().optional(),
+  MONITOR_SILENCE_CHECK_SECONDS: z.coerce.number().int().min(15).default(60),
+
+  RETENTION_DAYS: z.coerce.number().int().min(1).default(90),
+  ACCESS_LOG_DAYS: z.coerce.number().int().min(1).default(180),
+  MAINTENANCE_ENABLED: bool('true'),
+});
+
+export type AppConfig = z.infer<typeof schema>;
+
+let cached: AppConfig | null = null;
+export function config(): AppConfig {
+  if (!cached) {
+    const r = schema.safeParse(process.env);
+    if (!r.success) {
+      const lines = r.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`);
+      throw new Error(`Configuração inválida no .env:\n${lines.join('\n')}`);
+    }
+    cached = r.data;
+  }
+  return cached;
+}
+
+/** Só para testes. */
+export function resetConfigForTests(overrides: Record<string, string | undefined>) {
+  for (const [k, v] of Object.entries(overrides)) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  cached = null;
+}

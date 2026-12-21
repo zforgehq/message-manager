@@ -65,7 +65,8 @@ article + article{border-top:1px solid var(--line)}
     <p>O controlador dos dados é Pedro Paulo Araújo, com endereço em Uberlândia/MG. O contato para assuntos de privacidade, inclusive como encarregado (art. 41 da LGPD), é <a href="mailto:pedropaulo.spaiva.a@gmail.com">pedropaulo.spaiva.a@gmail.com</a>.</p>
 
     <h3>2. O que a aplicação faz</h3>
-    <p>A aplicação conecta um número de WhatsApp do controlador à plataforma oficial do WhatsApp Business (Cloud API da Meta) para receber, armazenar, ler e responder mensagens individuais. Ela não realiza envios em massa, campanhas ou listas de transmissão, e só inicia conversas com pessoas que já entraram em contato ou que autorizaram o recebimento de mensagens.</p>
+    <p>A aplicação conecta um número de WhatsApp do controlador à plataforma oficial do WhatsApp Business (Cloud API da Meta) para receber, armazenar, ler e responder mensagens individuais. Ela também gera resumos e relatórios das conversas com apoio de inteligência artificial e executa regras automáticas definidas pelo controlador, como respostas automáticas e avisos ao próprio controlador.</p>
+    <p>Mensagens iniciadas por nós só vão para pessoas que já entraram em contato ou que autorizaram o recebimento, sempre por modelos de mensagem aprovados pelo WhatsApp e com limite de destinatários por envio. Não usamos listas compradas nem enviamos para quem pediu para sair.</p>
 
     <h3>3. Quais dados tratamos</h3>
     <ul>
@@ -80,6 +81,7 @@ article + article{border-top:1px solid var(--line)}
     <ul>
       <li><b>Responder e atender quem entra em contato:</b> execução de contrato ou de procedimentos preliminares a pedido do titular (art. 7º, V).</li>
       <li><b>Manter o histórico das conversas</b> para dar continuidade ao atendimento: legítimo interesse (art. 7º, IX), limitado ao necessário.</li>
+      <li><b>Gerar resumos e relatórios das conversas e executar regras automáticas</b> (respostas automáticas e avisos ao controlador): legítimo interesse (art. 7º, IX), para organizar o atendimento.</li>
       <li><b>Guardar registros de acesso</b> e cumprir ordens de autoridades: obrigação legal (art. 7º, II).</li>
       <li><b>Enviar mensagens iniciadas por nós</b>, como avisos ou lembretes: consentimento do titular (art. 7º, I), que pode ser revogado a qualquer momento respondendo “parar” ou pelo e-mail de contato.</li>
     </ul>
@@ -89,7 +91,8 @@ article + article{border-top:1px solid var(--line)}
     <ul>
       <li><b>Meta Platforms (WhatsApp):</b> as mensagens passam pela infraestrutura do WhatsApp, que trata os dados conforme a sua própria política de privacidade.</li>
       <li><b>Provedor de soluções do WhatsApp (BSP):</b> quando utilizado, empresa parceira oficial da Meta que intermedia a conexão com a API.</li>
-      <li><b>Hospedagem e banco de dados:</b> provedores de infraestrutura em nuvem, onde a aplicação e o histórico ficam armazenados.</li>
+      <li><b>Anthropic (Claude):</b> provedor de inteligência artificial que recebe o texto das conversas apenas quando o controlador pede um resumo ou relatório, para gerá-lo. Pelos termos comerciais da Anthropic, esses dados não são usados para treinar os modelos dela.</li>
+      <li><b>Hospedagem, banco de dados e automação:</b> provedores de infraestrutura em nuvem, onde a aplicação, o histórico e as ferramentas de automação ficam.</li>
       <li><b>Autoridades públicas,</b> quando houver ordem judicial ou obrigação legal.</li>
     </ul>
 

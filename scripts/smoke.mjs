@@ -1,0 +1,129 @@
+// Teste de ponta a ponta contra a API rodando local com WA_DRY_RUN=true (nada vai para a Meta).
+// Precisa de um banco vazio e da API com estas variáveis (além das obrigatórias):
+//   API_KEY=smoke-test-api-key-0123456789abcdef  WA_PHONE_NUMBER_ID=111  WA_APP_SECRET=segredo-do-app
+//   WA_VERIFY_TOKEN=verificacao-1234567  WA_DRY_RUN=true  OWNER_WA_ID=5534999990000  PORT=3917
+//   MONITOR_WEBHOOK_SECRET=hook-secret  MONITOR_SILENCE_CHECK_SECONDS=15  DISPATCH_PER_MINUTE=600
+//   ANTHROPIC_BASE_URL=http://127.0.0.1:9  (garante que nenhum resumo chame a IA de verdade)
+// Rodar: node scripts/smoke.mjs   (leva ~2 min por causa do monitor de silêncio)
+import { createHmac } from 'node:crypto';
+import http from 'node:http';
+
+const BASE = 'http://127.0.0.1:3917';
+const KEY = 'smoke-test-api-key-0123456789abcdef';
+const ANA = '5534988887777', BIA = '5534977776666', OWNER = '5534999990000', STRANGER = '5511900001111';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (name, cond, extra = '') => { console.log(`${cond ? 'OK  ' : 'FAIL'} ${name}${extra ? ` — ${extra}` : ''}`); if (!cond) failures++; };
+
+async function api(method, path, body, key = KEY) {
+  const res = await fetch(BASE + path, { method, headers: { 'content-type': 'application/json', ...(key ? { 'x-api-key': key } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await res.text();
+  let json; try { json = JSON.parse(text); } catch { json = text; }
+  return { status: res.status, json };
+}
+let seq = 0;
+async function inbound(from, text, name) {
+  const body = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: 'w', changes: [{ field: 'messages', value: {
+    messaging_product: 'whatsapp', metadata: { phone_number_id: '111' },
+    contacts: [{ wa_id: from, profile: { name } }],
+    messages: [{ from, id: `wamid.in.${Date.now()}.${++seq}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }],
+  } }] }] });
+  return signed(body);
+}
+async function signed(body, secret = 'segredo-do-app') {
+  const sig = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
+  const res = await fetch(BASE + '/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-hub-signature-256': sig }, body });
+  return { status: res.status, body };
+}
+
+// servidor que faz o papel do n8n
+const hooks = [];
+const srv = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push({ sig: req.headers['x-mm-signature'], body: b }); res.end('ok'); }); });
+await new Promise((r) => srv.listen(3918, '127.0.0.1', r));
+
+check('health público', (await api('GET', '/health', null, null)).status === 200);
+check('sem x-api-key → 401', (await api('GET', '/contacts', null, null)).status === 401);
+const v = await fetch(`${BASE}/webhook?hub.mode=subscribe&hub.verify_token=verificacao-1234567&hub.challenge=abc123`);
+check('verificação do webhook devolve challenge', v.status === 200 && (await v.text()) === 'abc123');
+check('verificação com token errado → 403', (await fetch(`${BASE}/webhook?hub.mode=subscribe&hub.verify_token=x&hub.challenge=1`)).status === 403);
+check('webhook com assinatura errada → 401', (await signed('{"object":"whatsapp_business_account","entry":[]}', 'outro')).status === 401);
+
+const kw = await api('POST', '/monitors', { name: 'Orçamentos', trigger: { type: 'keyword', value: 'orçamento' }, action: { type: 'notify' } });
+check('cria monitor de palavra-chave', kw.status === 201, JSON.stringify(kw.json).slice(0, 120));
+const hk = await api('POST', '/monitors', { name: 'Para o n8n', trigger: { type: 'any' }, action: { type: 'webhook', url: 'http://127.0.0.1:3918/hook' } });
+check('cria monitor de webhook', hk.status === 201);
+check('monitor de silêncio com reply é recusado', (await api('POST', '/monitors', { name: 'x', trigger: { type: 'silence', minutes: 5 }, action: { type: 'reply', text: 'oi' } })).status === 400);
+check('regex inválida é recusada', (await api('POST', '/monitors', { name: 'x', trigger: { type: 'regex', value: '(' }, action: { type: 'notify' } })).status === 400);
+
+const first = await inbound(ANA, 'Oi! Pode me mandar um orçamento?', 'Ana Souza');
+check('webhook assinado → 200', first.status === 200);
+await sleep(1500);
+const msgs = await api('GET', `/contacts/${ANA}/messages`);
+check('mensagem recebida gravada e decifrada', msgs.json[0]?.text === 'Oi! Pode me mandar um orçamento?', JSON.stringify(msgs.json));
+const runsKw = await api('GET', `/monitors/${kw.json.id}/runs`);
+check('monitor de palavra-chave rodou (dono fora da janela → erro esperado)', runsKw.json.length === 1 && runsKw.json[0].status === 'error' && /janela/.test(runsKw.json[0].detail), JSON.stringify(runsKw.json));
+check('webhook do monitor chegou assinado', hooks.length === 1 && hooks[0].sig === 'sha256=' + createHmac('sha256', 'hook-secret').update(hooks[0].body).digest('hex'));
+check('payload do webhook tem contato e texto', JSON.parse(hooks[0]?.body ?? '{}').contact?.name === 'Ana Souza' && JSON.parse(hooks[0].body).message.text.includes('orçamento'));
+
+// webhook repetido pela Meta não processa de novo
+await signed(first.body);
+await sleep(800);
+check('webhook repetido é ignorado', (await api('GET', `/monitors/${kw.json.id}/runs`)).json.length === 1 && hooks.length === 1);
+
+// dono manda comando pelo WhatsApp
+await inbound(OWNER, '/pendentes', 'Eu');
+await sleep(1500);
+const ownerMsgs = await api('GET', `/contacts/${OWNER}/messages`);
+const reply = ownerMsgs.json.find((m) => m.direction === 'out');
+check('comando /pendentes respondido ao dono, sem o próprio dono', reply?.text?.includes('Ana Souza') && !reply.text.includes('5534999990000'), reply?.text);
+check('comando do dono não dispara monitores', hooks.length === 1);
+
+// envio avulso
+const sendOk = await api('POST', '/messages', { to: ANA, text: 'Claro, já te mando.' });
+check('envio de texto com janela aberta', sendOk.status === 201 && sendOk.json.status === 'sent', JSON.stringify(sendOk.json));
+const sendNo = await api('POST', '/messages', { to: STRANGER, text: 'oi' });
+check('texto para quem nunca falou é bloqueado', sendNo.status === 403, JSON.stringify(sendNo.json));
+check('envio com corpo inválido → 400', (await api('POST', '/messages', { to: ANA })).status === 400);
+
+// disparo
+const d = await api('POST', '/dispatches', { name: 'teste', template: { name: 'promo_dezembro', bodyParams: ['{nome}'] }, recipients: [ANA, STRANGER] });
+check('disparo enfileira 1 e pula quem não pode', d.status === 201 && d.json.queued === 1 && d.json.skipped[0]?.waId === STRANGER, JSON.stringify(d.json));
+await sleep(2500);
+let dd = await api('GET', `/dispatches/${d.json.id}`);
+check('disparo enviado e concluído', dd.json.status === 'done' && dd.json.items[0].status === 'sent', JSON.stringify(dd.json));
+const wamid = dd.json.items[0].wamid;
+await signed(JSON.stringify({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: '111' }, statuses: [{ id: wamid, status: 'delivered', timestamp: '1', recipient_id: ANA }] } }] }] }));
+await sleep(500);
+dd = await api('GET', `/dispatches/${d.json.id}`);
+check('status de entrega atualiza o item', dd.json.items[0].status === 'delivered');
+const anaMsgs = await api('GET', `/contacts/${ANA}/messages`);
+check('template gravado com {nome} trocado', anaMsgs.json.some((m) => m.text === '[template promo_dezembro] (Ana Souza)'), JSON.stringify(anaMsgs.json.map((m) => m.text)));
+
+// relatórios
+const rep = await api('POST', '/reports', { ai: false });
+check('relatório sem IA', rep.status === 201 && rep.json.totals.conversations === 1 && rep.json.totals.awaitingReply === 0, JSON.stringify(rep.json.totals));
+const sum = await api('POST', `/reports/conversations/${ANA}/summary`, {});
+check('resumo sem IA disponível falha com mensagem clara', sum.status === 502 && !/127\.0\.0\.1|dummy|ANTHROPIC/.test(JSON.stringify(sum.json)), JSON.stringify(sum.json));
+
+// silêncio + saída + exclusão
+const sil = await api('POST', '/monitors', { name: 'Sem resposta', trigger: { type: 'silence', minutes: 1 }, action: { type: 'notify' } });
+await inbound(BIA, 'Alguém aí?', 'Bia');
+await inbound(ANA, 'PARAR', 'Ana Souza');
+await sleep(1500);
+check('PARAR marca opt-out', (await api('GET', `/contacts/${ANA}`)).json.optedOut === true);
+const d2 = await api('POST', '/dispatches', { template: { name: 'promo_dezembro' }, recipients: [ANA] });
+check('quem saiu fica fora do disparo', d2.status === 400);
+await inbound(ANA, 'Excluir meus dados', 'Ana Souza');
+await sleep(1500);
+check('"Excluir meus dados" apaga o contato', (await api('GET', `/contacts/${ANA}`)).status === 404);
+
+console.log('esperando o monitor de silêncio (~90s)...');
+let silRuns = [];
+for (let i = 0; i < 12 && !silRuns.length; i++) { await sleep(10_000); silRuns = (await api('GET', `/monitors/${sil.json.id}/runs`)).json; }
+check('monitor de silêncio avisou o dono', silRuns.length === 1 && silRuns[0].status === 'ok' && silRuns[0].waId === BIA, JSON.stringify(silRuns));
+const ownerAfter = await api('GET', `/contacts/${OWNER}/messages`);
+check('aviso de silêncio chegou no número do dono', ownerAfter.json.some((m) => m.direction === 'out' && /Sem resposta.*Bia/s.test(m.text ?? '')));
+
+srv.close();
+console.log(failures ? `\n${failures} falha(s)` : '\ntudo certo');
+process.exit(failures ? 1 : 0);

@@ -1,0 +1,66 @@
+# Sobe API + Postgres (e o n8n, se quiser: docker compose --profile n8n up -d).
+# Na VPS, coloque o Caddy (perfil "https") na frente para ter HTTPS, que a Meta exige no webhook.
+name: message-manager
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: message_manager
+      POSTGRES_USER: mm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mm -d message_manager"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://mm:${POSTGRES_PASSWORD}@db:5432/message_manager
+      DATABASE_SSL: "false"
+      HOST: 0.0.0.0
+      PORT: "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${PUBLIC_HOST:?defina PUBLIC_HOST no .env} --to api:3000
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+    depends_on:
+      - api
+
+  n8n:
+    profiles: ["n8n"]
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    environment:
+      GENERIC_TIMEZONE: America/Sao_Paulo
+      TZ: America/Sao_Paulo
+      N8N_SECURE_COOKIE: "false"
+      # O n8n chama a API pela rede interna: http://api:3000 com o header x-api-key.
+    ports:
+      - "127.0.0.1:5678:5678"
+    volumes:
+      - n8n-data:/home/node/.n8n
+
+volumes:
+  db-data:
+  caddy-data:
+  n8n-data:
