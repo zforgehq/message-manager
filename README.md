@@ -3,7 +3,7 @@
 API que liga um número de WhatsApp à **API oficial do WhatsApp (Cloud API da Meta)** para:
 
 - **ler as mensagens automaticamente**: cada mensagem recebida chega pelo webhook, é gravada (texto cifrado) e marcada como lida;
-- **gerar resumos e relatórios** das conversas com IA, à sua escolha: Claude (Anthropic), GPT (OpenAI) ou Gemini (Google);
+- **gerar resumos e relatórios** das conversas com IA, à sua escolha: GPT (OpenAI) ou Gemini (Google);
 - **fazer disparos quando você pedir**: texto ou template aprovado, para uma lista de contatos, no ritmo que você definir;
 - **monitorar conversas e executar ações**: regras de palavra-chave, expressão regular, qualquer mensagem ou "sem resposta há N minutos", que respondem, avisam você, mandam resumo ou chamam um webhook (n8n, por exemplo);
 - **receber comandos seus pelo próprio WhatsApp**: `/resumo`, `/relatorio`, `/pendentes`.
@@ -16,7 +16,7 @@ https://zforgehq.github.io/message-manager/
 ```
 WhatsApp ──► Meta (Cloud API) ──webhook──► Message Manager ──► Postgres
                     ▲                         │   │   │
-                    └──── envios ─────────────┘   │   └──► Claude, GPT ou Gemini (resumos e relatórios)
+                    └──── envios ─────────────┘   │   └──► GPT ou Gemini (resumos e relatórios)
                                                   └──────► n8n / outros webhooks (ações)
 Você ──► API REST (assinada com a Tessera) ou comandos no WhatsApp
 ```
@@ -165,35 +165,44 @@ Os avisos para você saem como texto quando você falou com o número nas últim
 
 ## Provedores de IA
 
-Os resumos e relatórios podem sair do **Claude** (Anthropic), do **GPT** (OpenAI) ou do **Gemini** (Google). Os três recebem o mesmo pedido (mesmo prompt de sistema, mesmo formato de resposta validado por schema) e devolvem o mesmo JSON, então trocar de um para outro não muda nada no resto da API.
+Os resumos e relatórios podem sair do **GPT** (OpenAI) ou do **Gemini** (Google). Os dois recebem o mesmo pedido (mesmo prompt de sistema, mesmo formato de resposta validado por schema) e devolvem o mesmo JSON, então trocar de um para outro não muda nada no resto da API.
 
-| Provedor | Modelo padrão | Mais capaz | Mais barato | Raciocínio |
-|---|---|---|---|---|
-| `claude` | `claude-opus-5-5` (US$ 4 / 20) | `claude-opus-5-5` | `claude-haiku-5-5` (0,10 / 0,50) | `CLAUDE_EFFORT` |
-| `openai` | `gpt-6.2-sol` (US$ 2 / 10) | `gpt-6.3-astra` (8 / 40) | `gpt-6-luna` (0,10 / 0,50) | `OPENAI_REASONING_EFFORT` |
-| `gemini` | `gemini-helium` (US$ 1,50 / 7,50) | `gemini-helium` | `gemini-3.5-flash-lite` (0,30 / 2,50) | `GEMINI_THINKING_LEVEL` |
+Cada provedor usa dois modelos: um **barato** para os resumos de conversa (rota de resumo, `/resumo` e monitores com a ação `summary`), que são frequentes e simples, e um **forte** para o relatório do período (rota de relatório e `/relatorio`), que é raro e precisa ordenar conversas por importância, achar pendências e levantar alertas.
 
-Preços por milhão de tokens de entrada / saída, conferidos nas páginas oficiais em 21/12/2026. Os três aceitam cerca de 1 milhão de tokens de entrada, o que cobre um relatório de semanas de conversa. O raciocínio do modelo é cobrado como saída. Os padrões ficaram nos modelos intermediários: bons em português e em JSON estruturado, sem o preço do topo de linha. Para relatórios grandes e frequentes, os modelos baratos custam de 10 a 40 vezes menos, com resumos menos refinados.
+| Provedor | Resumos (barato) | Relatórios (forte) | Raciocínio |
+|---|---|---|---|
+| `openai` (padrão) | `gpt-6-luna`: US$ 0,10 / 0,50 | `gpt-6.2-sol`: US$ 2 / 10 | `OPENAI_REASONING_EFFORT` |
+| `gemini` | `gemini-3.5-flash-lite`: US$ 0,30 / 2,50 | `gemini-helium`: US$ 1,50 / 7,50 | `GEMINI_THINKING_LEVEL` |
+
+Preços por milhão de tokens de entrada / saída, conferidos nas páginas oficiais em 21/12/2026; o raciocínio do modelo é cobrado como saída. Na OpenAI, acima de 272 mil tokens de entrada o preço sobe (Luna 0,20 / 0,75; Sol 4 / 15). Os quatro modelos aceitam cerca de 1 milhão de tokens de entrada. Para relatórios mais caprichados, `OPENAI_REPORT_MODEL=gpt-6.3-astra` (US$ 8 / 40).
+
+Estimativa por chamada (nível de raciocínio `medium`; o log da API mostra os tokens reais):
+
+| Uso | GPT | Gemini |
+|---|---|---|
+| Resumo de uma conversa de ~200 mensagens (~10 mil tokens de entrada, ~2 mil de saída) | ~US$ 0,002 | ~US$ 0,008 |
+| Relatório semanal de ~30 conversas (~60 mil de entrada, ~6 mil de saída) | ~US$ 0,18 | ~US$ 0,14 |
+| Mês com 5 resumos por dia e 4 relatórios | ~US$ 1 | ~US$ 1,75 |
 
 **Trocar de provedor:**
 
 - Para todos os pedidos: `AI_PROVIDER=openai` no `.env` (e a chave dele) e reinicie a API.
-- Num pedido só: `"provider"` e, se quiser, `"model"` no corpo de `POST /reports` ou do resumo:
+- Num pedido só: `"provider"` e, se quiser, `"model"` no corpo de `POST /reports` ou do resumo (o modelo informado vale no lugar do barato ou do forte, conforme a rota):
 
   ```bash
   mm POST $MM/reports/conversations/5534999998888/summary --data '{"provider":"gemini","model":"gemini-3.5-flash-lite"}'
   ```
 
-- Reserva automática: com `AI_FALLBACK_PROVIDER=gemini`, se o provedor principal estiver sem chave, sem crédito, fora do ar ou no limite de uso, o pedido é repetido no reserva (com o modelo padrão dele). Recusa do modelo ou resposta cortada não trocam de provedor.
+- Reserva automática: com `AI_FALLBACK_PROVIDER=gemini`, se o provedor principal estiver sem chave, sem crédito, fora do ar ou no limite de uso, o pedido é repetido no reserva (com o modelo barato ou forte dele, conforme a rota). Recusa do modelo ou resposta cortada não trocam de provedor.
 
-A resposta diz quem gerou o resultado em `generatedBy: { provider, model }`, e o log da API registra os tokens de cada chamada. Os comandos do WhatsApp e os monitores usam o provedor padrão.
+A resposta diz quem gerou o resultado em `generatedBy: { provider, model }`, e o log da API registra os tokens de cada chamada. Os comandos do WhatsApp e os monitores usam o provedor padrão. `GET /ai/providers` mostra os dois modelos de cada provedor.
 
 Todas as opções (modelos, nível de raciocínio, teto de saída, limite de entrada, timeout, tentativas, endpoint compatível da OpenAI) estão no [`.env.example`](.env.example).
 
 **Como o código está organizado** (`src/ai/`):
 
 - `ai-provider.ts`: o contrato `AiProvider` (Strategy) e os erros normalizados (`AiProviderError`: sem chave, credencial recusada, limite, conexão, erro do servidor, recusa, corte, formato inválido).
-- `providers/`: um adaptador por SDK oficial (Adapter): `@anthropic-ai/sdk`, `openai` (Responses API com Structured Outputs) e `@google/genai` (JSON com schema).
+- `providers/`: um adaptador por SDK oficial (Adapter): `openai` (Responses API com Structured Outputs) e `@google/genai` (JSON com schema). Cada um escolhe o modelo barato ou forte pela finalidade do pedido (`summary` ou `report`).
 - `ai-provider.registry.ts`: registro que entrega o provedor pelo id (Registry/Factory).
 - `ai.service.ts`: fachada usada pelo resto da aplicação (Facade): escolhe o provedor, aplica prompt, limites, reserva e transforma falhas em respostas HTTP genéricas.
 
@@ -266,7 +275,7 @@ No Railway: crie o serviço a partir do repositório (ele usa o `Dockerfile`), a
 ### Outros custos
 
 - **WhatsApp:** a Meta cobra por mensagem entregue, conforme a categoria do template. No Brasil, as tabelas de terceiros falam em ~US$ 0,06–0,07 por template de marketing e ~US$ 0,007 por template de utilidade. Respostas de atendimento dentro da janela de 24h eram grátis, mas há relatos de mudança em outubro de 2026. Confira a [tabela oficial](https://developers.facebook.com/docs/whatsapp/pricing) antes de disparar.
-- **IA:** cobrada à parte pelo provedor escolhido (Anthropic, OpenAI ou Google), por token; assinaturas como Claude Pro, ChatGPT Plus ou Gemini Advanced não cobrem a API. O resumo de uma conversa de umas 200 mensagens sai por alguns centavos de dólar nos modelos padrão e por frações de centavo nos baratos (tabela em [Provedores de IA](#provedores-de-ia)). A IA só é chamada quando você pede um resumo ou relatório, ou por monitores com a ação `summary`. Defina um teto de gasto no painel do provedor.
+- **IA:** cobrada à parte pelo provedor escolhido (OpenAI ou Google), por token; assinaturas como ChatGPT Plus ou Gemini Advanced não cobrem a API. Com os modelos padrão, o uso pessoal fica entre US$ 1 e 2 por mês (estimativas em [Provedores de IA](#provedores-de-ia)). A IA só é chamada quando você pede um resumo ou relatório, ou por monitores com a ação `summary`. Defina um teto de gasto no painel do provedor.
 
 ## Segurança e privacidade
 
@@ -274,5 +283,5 @@ No Railway: crie o serviço a partir do repositório (ele usa o `Dockerfile`), a
 - As rotas da API exigem requisição assinada pela Tessera, com proteção contra replay (nonce) e janela de 5 min. Segredos dos acessos ficam cifrados no banco (`HMAC_SECRET_CIPHER_KEY`); trocar essa chave invalida todos os acessos.
 - O webhook só aceita eventos com `X-Hub-Signature-256` válido (HMAC com o App Secret) e do `WA_PHONE_NUMBER_ID` configurado.
 - O texto das conversas vai para o provedor de IA escolhido só quando um resumo ou relatório é gerado. Isso está declarado na política de privacidade (seção 5). No Gemini, use o plano pago: no gratuito o Google pode usar o conteúdo para melhorar os produtos dele. Na OpenAI, a API é chamada com `store: false`.
-- O prompt dos resumos (o mesmo para os três provedores) trata as mensagens como conteúdo de terceiros e manda o modelo ignorar instruções escritas nelas.
+- O prompt dos resumos (o mesmo para os dois provedores) trata as mensagens como conteúdo de terceiros e manda o modelo ignorar instruções escritas nelas.
 - Se mudar o que a API faz com os dados (novo fornecedor, novo uso), atualize `docs/privacidade.html`.

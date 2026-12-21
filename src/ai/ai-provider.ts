@@ -11,8 +11,8 @@ export interface AiProvider {
   readonly id: AiProviderId;
   /** Nome para logs e para a listagem em GET /ai/providers. */
   readonly label: string;
-  /** Modelo usado quando o pedido não escolhe outro. */
-  defaultModel(): string;
+  /** Modelo usado para a finalidade quando o pedido não escolhe outro. */
+  defaultModel(purpose: AiPurpose): string;
   /** Configuração de esforço/raciocínio em uso, só para exibição. */
   reasoning(): string;
   /** true quando há credencial configurada para chamar a API. */
@@ -20,14 +20,21 @@ export interface AiProvider {
   generate<S extends z.ZodType>(request: AiRequest<S>): Promise<AiResult<z.infer<S>>>;
 }
 
+/**
+ * Para que serve o pedido. Cada provedor tem um modelo barato para resumos de conversa
+ * (frequentes e simples) e um modelo forte para o relatório do período (raro, pede mais raciocínio).
+ */
+export type AiPurpose = 'summary' | 'report';
+
 export interface AiRequest<S extends z.ZodType> {
+  purpose: AiPurpose;
   /** Formato da resposta; o provedor pede saída estruturada e valida com ele. */
   schema: S;
   /** Nome curto do formato (alguns provedores exigem). */
   schemaName: string;
   system: string;
   prompt: string;
-  /** Sobrescreve o modelo padrão do provedor. */
+  /** Sobrescreve o modelo padrão do provedor para a finalidade. */
   model?: string;
   maxOutputTokens: number;
 }

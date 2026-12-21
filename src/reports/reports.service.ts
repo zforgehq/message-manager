@@ -68,6 +68,7 @@ export class ReportsService {
     if (!msgs.length) throw new NotFoundException('nenhuma mensagem com esse contato no período');
     const name = displayName(contact);
     const r = await this.ai.structured(
+      'summary',
       ConversationSummary,
       `Resuma a conversa com ${name} entre ${formatLocal(since)} e ${formatLocal(until)}.`,
       renderTranscript(name, msgs, formatLocal),
@@ -107,6 +108,7 @@ export class ReportsService {
         .map((c) => `## ${c.contact} (+${c.waId})\n${renderTranscript(c.contact, byContact.get(c.waId)!, formatLocal)}`)
         .join('\n\n');
       const r = await this.ai.structured(
+        'report',
         PeriodReport,
         `Faça o relatório das conversas entre ${formatLocal(from)} e ${formatLocal(to)}: ${totals.conversations} conversas, ${totals.inbound} mensagens recebidas e ${totals.outbound} enviadas.`,
         material,

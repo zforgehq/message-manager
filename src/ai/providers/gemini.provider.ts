@@ -2,7 +2,7 @@ import { ApiError, FinishReason, GoogleGenAI, ThinkingLevel } from '@google/gena
 import { Injectable } from '@nestjs/common';
 import { z } from 'zod';
 import { config } from '../../config';
-import { AiProvider, AiProviderError, AiRequest, AiResult, failureFromStatus, isNetworkError } from '../ai-provider';
+import { AiProvider, AiProviderError, AiPurpose, AiRequest, AiResult, failureFromStatus, isNetworkError } from '../ai-provider';
 
 const THINKING: Record<string, ThinkingLevel> = {
   minimal: ThinkingLevel.MINIMAL,
@@ -30,8 +30,9 @@ export class GeminiProvider implements AiProvider {
   readonly label = 'Google Gemini';
   private client: GoogleGenAI | null = null;
 
-  defaultModel() {
-    return config().GEMINI_MODEL;
+  defaultModel(purpose: AiPurpose) {
+    const c = config();
+    return purpose === 'report' ? c.GEMINI_REPORT_MODEL : c.GEMINI_MODEL;
   }
 
   reasoning() {
@@ -57,7 +58,7 @@ export class GeminiProvider implements AiProvider {
   async generate<S extends z.ZodType>(req: AiRequest<S>): Promise<AiResult<z.infer<S>>> {
     const c = config();
     const api = this.api;
-    const model = req.model ?? c.GEMINI_MODEL;
+    const model = req.model ?? this.defaultModel(req.purpose);
     let res;
     try {
       res = await api.models.generateContent({

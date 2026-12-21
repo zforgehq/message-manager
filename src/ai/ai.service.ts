@@ -1,7 +1,7 @@
 import { HttpException, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import type { z } from 'zod';
 import { AiProviderId, config } from '../config';
-import { AiFailure, AiProviderError, AiResult } from './ai-provider';
+import { AiFailure, AiProviderError, AiPurpose, AiResult } from './ai-provider';
 import { AiProviderRegistry } from './ai-provider.registry';
 
 export const SYSTEM_PROMPT = [
@@ -57,7 +57,13 @@ export class AiService implements OnModuleInit {
   }
 
   /** Pede uma resposta no formato do schema zod. */
-  async structured<S extends z.ZodType>(schema: S, task: string, material: string, choice: AiChoice = {}): Promise<AiResult<z.infer<S>>> {
+  async structured<S extends z.ZodType>(
+    purpose: AiPurpose,
+    schema: S,
+    task: string,
+    material: string,
+    choice: AiChoice = {},
+  ): Promise<AiResult<z.infer<S>>> {
     const c = config();
     if (material.length > c.AI_MAX_INPUT_CHARS) {
       throw new AiUnavailableError(
@@ -67,6 +73,7 @@ export class AiService implements OnModuleInit {
     }
     const primary = choice.provider ?? c.AI_PROVIDER;
     const request = {
+      purpose,
       schema,
       schemaName: 'resultado',
       system: SYSTEM_PROMPT,
@@ -83,7 +90,7 @@ export class AiService implements OnModuleInit {
       if (!e.canFallback || !fallback || fallback === primary) throw this.toHttp(e);
       this.log.warn(`tentando o provedor reserva "${fallback}"`);
       try {
-        // O modelo escolhido no pedido é do provedor principal; no reserva vale o padrão dele.
+        // O modelo escolhido no pedido é do provedor principal; no reserva vale o padrão dele para a finalidade.
         return this.logged(await this.registry.get(fallback).generate(request));
       } catch (e2) {
         if (!(e2 instanceof AiProviderError)) throw e2;
@@ -102,7 +109,7 @@ export class AiService implements OnModuleInit {
       providers: this.registry.all().map((p) => ({
         id: p.id,
         label: p.label,
-        model: p.defaultModel(),
+        models: { summary: p.defaultModel('summary'), report: p.defaultModel('report') },
         reasoning: p.reasoning(),
         configured: p.isConfigured(),
       })),

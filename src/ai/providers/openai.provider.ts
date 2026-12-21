@@ -3,7 +3,7 @@ import OpenAI from 'openai';
 import { zodTextFormat } from 'openai/helpers/zod';
 import type { z } from 'zod';
 import { config } from '../../config';
-import { AiProvider, AiProviderError, AiRequest, AiResult, failureFromStatus } from '../ai-provider';
+import { AiProvider, AiProviderError, AiPurpose, AiRequest, AiResult, failureFromStatus } from '../ai-provider';
 
 /** Adaptador da OpenAI (GPT) pela Responses API, com Structured Outputs a partir do schema zod. */
 @Injectable()
@@ -12,8 +12,9 @@ export class OpenAiProvider implements AiProvider {
   readonly label = 'OpenAI GPT';
   private client: OpenAI | null = null;
 
-  defaultModel() {
-    return config().OPENAI_MODEL;
+  defaultModel(purpose: AiPurpose) {
+    const c = config();
+    return purpose === 'report' ? c.OPENAI_REPORT_MODEL : c.OPENAI_MODEL;
   }
 
   reasoning() {
@@ -44,7 +45,7 @@ export class OpenAiProvider implements AiProvider {
     let res;
     try {
       res = await api.responses.parse({
-        model: req.model ?? c.OPENAI_MODEL,
+        model: req.model ?? this.defaultModel(req.purpose),
         instructions: req.system,
         input: req.prompt,
         max_output_tokens: req.maxOutputTokens,

@@ -12,7 +12,7 @@ if (existsSync(envFile)) {
 }
 
 /** Provedores de IA disponíveis; cada um tem um adaptador em src/ai/providers. */
-export const AI_PROVIDER_IDS = ['claude', 'openai', 'gemini'] as const;
+export const AI_PROVIDER_IDS = ['openai', 'gemini'] as const;
 export type AiProviderId = (typeof AI_PROVIDER_IDS)[number];
 
 const bool = (def: 'true' | 'false') => z.string().default(def).transform((v) => v === 'true');
@@ -49,7 +49,7 @@ const schema = z.object({
 
   // ---------- IA (resumos e relatórios) ----------
   /** Provedor usado quando o pedido não escolhe outro. */
-  AI_PROVIDER: z.enum(AI_PROVIDER_IDS).default('claude'),
+  AI_PROVIDER: z.enum(AI_PROVIDER_IDS).default('openai'),
   /** Provedor de reserva quando o principal está fora do ar, sem crédito ou sem credencial. */
   AI_FALLBACK_PROVIDER: z.enum(AI_PROVIDER_IDS).optional(),
   /** Teto de tokens de saída por pedido (inclui o raciocínio em OpenAI e Gemini). */
@@ -59,22 +59,21 @@ const schema = z.object({
   AI_TIMEOUT_SECONDS: z.coerce.number().int().min(10).default(600),
   AI_MAX_RETRIES: z.coerce.number().int().min(0).max(10).default(2),
 
-  /** Anthropic. Sem chave, o SDK tenta ANTHROPIC_AUTH_TOKEN e o perfil do `ant auth login`. */
-  ANTHROPIC_API_KEY: z.string().optional(),
-  CLAUDE_MODEL: z.string().default('claude-opus-5-5'),
-  CLAUDE_EFFORT: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
-  /** Se o modelo recusar por política, a API da Anthropic tenta de novo no modelo reserva. */
-  CLAUDE_SERVER_FALLBACK: bool('true'),
-
   /** OpenAI. OPENAI_BASE_URL aceita outro endpoint compatível com a Responses API. */
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_BASE_URL: z.string().url().optional(),
-  OPENAI_MODEL: z.string().default('gpt-6.2-sol'),
+  /** Modelo barato: resumos de conversa (rota, /resumo e monitores). */
+  OPENAI_MODEL: z.string().default('gpt-6-luna'),
+  /** Modelo forte: relatório do período (rota e /relatorio). */
+  OPENAI_REPORT_MODEL: z.string().default('gpt-6.2-sol'),
   OPENAI_REASONING_EFFORT: z.enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']).default('medium'),
 
   /** Google Gemini (chave do AI Studio). */
   GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-helium'),
+  /** Modelo barato: resumos de conversa. */
+  GEMINI_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  /** Modelo forte: relatório do período. */
+  GEMINI_REPORT_MODEL: z.string().default('gemini-helium'),
   GEMINI_THINKING_LEVEL: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh']).default('medium'),
 
   DISPATCH_PER_MINUTE: z.coerce.number().int().min(1).max(600).default(20),
