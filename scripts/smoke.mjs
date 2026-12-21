@@ -1,25 +1,43 @@
 // Teste de ponta a ponta contra a API rodando local com WA_DRY_RUN=true (nada vai para a Meta).
 // Precisa de um banco vazio e da API com estas variáveis (além das obrigatórias):
-//   API_KEY=smoke-test-api-key-0123456789abcdef  WA_PHONE_NUMBER_ID=111  WA_APP_SECRET=segredo-do-app
-//   WA_VERIFY_TOKEN=verificacao-1234567  WA_DRY_RUN=true  OWNER_WA_ID=5534999990000  PORT=3917
-//   MONITOR_WEBHOOK_SECRET=hook-secret  MONITOR_SILENCE_CHECK_SECONDS=15  DISPATCH_PER_MINUTE=600
+//   WA_PHONE_NUMBER_ID=111  WA_APP_SECRET=segredo-do-app  WA_VERIFY_TOKEN=verificacao-1234567
+//   WA_DRY_RUN=true  OWNER_WA_ID=5534999990000  PORT=3917  MONITOR_WEBHOOK_SECRET=hook-secret
+//   MONITOR_SILENCE_CHECK_SECONDS=15  DISPATCH_PER_MINUTE=600
 //   ANTHROPIC_BASE_URL=http://127.0.0.1:9  (garante que nenhum resumo chame a IA de verdade)
-// Rodar: node scripts/smoke.mjs   (leva ~2 min por causa do monitor de silêncio)
+// e de um acesso criado com `pnpm access create smoke`, passado em MM_KEY_ID e MM_SECRET_KEY.
+// Rodar: MM_KEY_ID=... MM_SECRET_KEY=... node scripts/smoke.mjs   (~2 min por causa do monitor de silêncio)
 import { createHmac } from 'node:crypto';
 import http from 'node:http';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { tesseraHeaders } = require('./tessera-sign.js');
+const { createHmacFetch } = require('@zforgehq/tessera');
 
 const BASE = 'http://127.0.0.1:3917';
-const KEY = 'smoke-test-api-key-0123456789abcdef';
+const KEY_ID = process.env.MM_KEY_ID, SECRET = process.env.MM_SECRET_KEY;
+if (!KEY_ID || !SECRET) throw new Error('defina MM_KEY_ID e MM_SECRET_KEY (pnpm access create smoke)');
 const ANA = '5534988887777', BIA = '5534977776666', OWNER = '5534999990000', STRANGER = '5511900001111';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;
 const check = (name, cond, extra = '') => { console.log(`${cond ? 'OK  ' : 'FAIL'} ${name}${extra ? ` — ${extra}` : ''}`); if (!cond) failures++; };
 
-async function api(method, path, body, key = KEY) {
-  const res = await fetch(BASE + path, { method, headers: { 'content-type': 'application/json', ...(key ? { 'x-api-key': key } : {}) }, body: body ? JSON.stringify(body) : undefined });
+/** Requisição assinada com scripts/tessera-sign.js (o mesmo código sugerido para o n8n). */
+function signedHeaders(method, path, body, secret = SECRET) {
+  const url = new URL(BASE + path);
+  const query = {};
+  for (const [k, v] of url.searchParams) query[k] = k in query ? [].concat(query[k], v) : v;
+  return tesseraHeaders({ keyId: KEY_ID, secretKey: secret, method, path: url.pathname, query, body });
+}
+async function raw(method, path, body, headers) {
+  const res = await fetch(BASE + path, { method, headers: { 'content-type': 'application/json', ...headers }, body });
   const text = await res.text();
   let json; try { json = JSON.parse(text); } catch { json = text; }
   return { status: res.status, json };
+}
+async function api(method, path, body, signed = true) {
+  const payload = body ? JSON.stringify(body) : '';
+  return raw(method, path, payload || undefined, signed ? signedHeaders(method, path, payload) : {});
 }
 let seq = 0;
 async function inbound(from, text, name) {
@@ -41,8 +59,16 @@ const hooks = [];
 const srv = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hooks.push({ sig: req.headers['x-mm-signature'], body: b }); res.end('ok'); }); });
 await new Promise((r) => srv.listen(3918, '127.0.0.1', r));
 
-check('health público', (await api('GET', '/health', null, null)).status === 200);
-check('sem x-api-key → 401', (await api('GET', '/contacts', null, null)).status === 401);
+check('health público', (await api('GET', '/health', null, false)).status === 200);
+check('sem assinatura → 401', (await api('GET', '/contacts', null, false)).status === 401);
+check('segredo errado → 401', (await raw('GET', '/contacts', undefined, signedHeaders('GET', '/contacts', '', 'f'.repeat(64)))).status === 401);
+const once = signedHeaders('GET', '/contacts', '');
+check('assinatura válida → 200', (await raw('GET', '/contacts', undefined, once)).status === 200);
+check('mesma assinatura repetida (replay) → 401', (await raw('GET', '/contacts', undefined, once)).status === 401);
+const tampered = signedHeaders('POST', '/messages', JSON.stringify({ to: '5534988887777', text: 'a' }));
+check('corpo alterado depois de assinar → 401', (await raw('POST', '/messages', JSON.stringify({ to: '5534988887777', text: 'b' }), tampered)).status === 401);
+const libFetch = createHmacFetch({ baseUrl: BASE, keyId: KEY_ID, secretKey: SECRET });
+check('cliente da lib Tessera (createHmacFetch) com query → 200', (await libFetch('/contacts', { query: { search: 'ana', limit: 5 } })).status === 200);
 const v = await fetch(`${BASE}/webhook?hub.mode=subscribe&hub.verify_token=verificacao-1234567&hub.challenge=abc123`);
 check('verificação do webhook devolve challenge', v.status === 200 && (await v.text()) === 'abc123');
 check('verificação com token errado → 403', (await fetch(`${BASE}/webhook?hub.mode=subscribe&hub.verify_token=x&hub.challenge=1`)).status === 403);

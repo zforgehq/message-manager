@@ -5,7 +5,7 @@ export function testEnv(overrides: Record<string, string | undefined> = {}) {
   resetConfigForTests({
     MM_ENV_FILE: '/dev/null',
     DATABASE_URL: 'postgres://mm:mm@127.0.0.1:5432/mm',
-    API_KEY: 'k'.repeat(40),
+    HMAC_SECRET_CIPHER_KEY: 'c'.repeat(64),
     DATA_KEY: Buffer.alloc(32, 7).toString('base64'),
     WA_PHONE_NUMBER_ID: '111',
     WA_ACCESS_TOKEN: 'token',

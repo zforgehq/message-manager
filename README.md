@@ -9,7 +9,7 @@ API que liga um número de WhatsApp à **API oficial do WhatsApp (Cloud API da M
 - **receber comandos seus pelo próprio WhatsApp**: `/resumo`, `/relatorio`, `/pendentes`.
 
 As páginas de política de privacidade, exclusão de dados e termos de uso ficam em [`docs/`](docs/) e são publicadas no GitHub Pages:
-https://pedro-bigz.github.io/message-manager/
+https://zforgehq.github.io/message-manager/
 
 ## Como funciona
 
@@ -18,11 +18,12 @@ WhatsApp ──► Meta (Cloud API) ──webhook──► Message Manager ─�
                     ▲                         │   │   │
                     └──── envios ─────────────┘   │   └──► Claude (resumos e relatórios)
                                                   └──────► n8n / outros webhooks (ações)
-Você ──► API REST (x-api-key) ou comandos no WhatsApp
+Você ──► API REST (assinada com a Tessera) ou comandos no WhatsApp
 ```
 
 - NestJS 11 + TypeScript, Postgres, SQL direto (sem ORM), validação com zod.
-- Uma instância só, sem Redis: a fila de disparos é uma tabela (`SELECT ... FOR UPDATE SKIP LOCKED`).
+- Autenticação por requisição assinada com HMAC-SHA256 ([`@zforgehq/tessera`](https://github.com/zforgehq/tessera)).
+- Uma instância só, sem Redis: a fila de disparos é uma tabela (`SELECT ... FOR UPDATE SKIP LOCKED`) e os nonces da Tessera ficam em memória.
 - `WA_DRY_RUN=true` desliga as chamadas à Meta para testar tudo localmente.
 
 ### Regras que a API aplica sozinha
@@ -36,9 +37,39 @@ Você ──► API REST (x-api-key) ou comandos no WhatsApp
 | Conversas sem mensagem há `RETENTION_DAYS` (90) dias são apagadas; registros de acesso, após `ACCESS_LOG_DAYS` (180). | Prazos da política (LGPD e Marco Civil). |
 | Disparo com no máximo `DISPATCH_MAX_RECIPIENTS` destinatários, no ritmo de `DISPATCH_PER_MINUTE`. | Evitar bloqueio do número por envio em massa. |
 
-## Rotas
+## Autenticação (Tessera)
 
-Todas pedem o header `x-api-key: $API_KEY`, menos `/webhook` (a Meta assina com HMAC) e `/health`.
+Toda rota, menos `/webhook` (a Meta assina com o App Secret) e `/health`, exige uma requisição **assinada** com a [Tessera](https://github.com/zforgehq/tessera). Não existe chave fixa no header: cada chamada leva quatro headers, e a assinatura vale para aquela requisição só.
+
+| Header | Conteúdo |
+|---|---|
+| `x-api-key` | `keyId` do acesso (público), ex. `mm_3f9a0c1e7b2d4a68` |
+| `x-api-timestamp` | segundos Unix; a API recusa diferença maior que 5 min |
+| `x-api-nonce` | valor aleatório; a API recusa o mesmo nonce duas vezes |
+| `x-api-signature` | `HMAC-SHA256(secretKey, timestamp + MÉTODO + caminho + query ordenada + sha256(corpo) + nonce)` em hex |
+
+Quem copiar uma requisição não consegue repeti-la nem trocar o corpo, e o `secretKey` nunca trafega.
+
+**Acessos.** Ficam na tabela `api_accesses`, com o segredo cifrado por `HMAC_SECRET_CIPHER_KEY`. Um por cliente (você, o n8n, um script), para poder desligar um sem afetar os outros:
+
+```bash
+pnpm access create n8n --descricao "fluxos do n8n"   # mostra keyId e secretKey uma vez só
+pnpm access list
+pnpm access rotate mm_3f9a0c1e7b2d4a68                # troca o segredo, mantém o keyId
+pnpm access disable mm_3f9a0c1e7b2d4a68               # vale na requisição seguinte
+```
+
+No container: `docker compose exec api node dist/access/access.cli.js create n8n`.
+
+**Clientes.**
+
+- Node/TypeScript: `createHmacFetch` ou `createHmacAxios` da `@zforgehq/tessera` (NestJS: `HmacClientModule`).
+- Terminal: `pnpm exec tessera request` (exemplos abaixo).
+- n8n e outros lugares sem a lib: [`scripts/tessera-sign.js`](scripts/tessera-sign.js), que gera os quatro headers só com o `crypto` do Node. No n8n, cole a função num Code node (o compose já libera o `crypto` com `NODE_FUNCTION_ALLOW_BUILTIN`) e passe os headers para o HTTP Request. Assine exatamente o corpo que vai ser enviado.
+
+Cada acesso fica registrado no `access_log` com o `keyId` que o fez.
+
+## Rotas
 
 | Método e rota | O que faz |
 |---|---|
@@ -63,22 +94,21 @@ Números (`waId`) vão com DDI e DDD, só dígitos ou formatados: `5534999998888
 ### Exemplos
 
 ```bash
-export MM=https://mm.seudominio.com.br KEY=sua-api-key
+# O segredo só é lido do ambiente, nunca da linha de comando.
+export MM=https://mm.seudominio.com.br TESSERA_KEY_ID=mm_... TESSERA_SECRET_KEY=...
+alias mm='pnpm exec tessera request'
 
 # Responder uma conversa (janela de 24h aberta)
-curl -X POST $MM/messages -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -d '{"to":"5534999998888","text":"Oi! Já te respondo."}'
+mm POST $MM/messages --data '{"to":"5534999998888","text":"Oi! Já te respondo."}'
 
 # Disparo com template aprovado; {nome} vira o apelido ou o nome de perfil de cada contato
-curl -X POST $MM/dispatches -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -d '{"name":"lembrete","template":{"name":"lembrete_consulta","language":"pt_BR","bodyParams":["{nome}","22/12 às 14h"]},"recipients":["5534999998888","5534988887777"]}'
+mm POST $MM/dispatches --data '{"name":"lembrete","template":{"name":"lembrete_consulta","language":"pt_BR","bodyParams":["{nome}","22/12 às 14h"]},"recipients":["5534999998888","5534988887777"]}'
 
 # Resumo das últimas 48h de uma conversa
-curl -X POST $MM/reports/conversations/5534999998888/summary -H "x-api-key: $KEY" \
-  -H 'content-type: application/json' -d "{\"since\":\"$(date -u -v-48H +%FT%TZ)\"}"
+mm POST $MM/reports/conversations/5534999998888/summary --data "{\"since\":\"$(date -u -v-48H +%FT%TZ)\"}"
 
 # Relatório da semana, só números (sem IA)
-curl -X POST $MM/reports -H "x-api-key: $KEY" -H 'content-type: application/json' -d '{"ai":false}'
+mm POST $MM/reports --data '{"ai":false}'
 ```
 
 ### Monitores
@@ -101,12 +131,10 @@ Um monitor tem **gatilho**, **ação** e, opcionalmente, um contato (sem contato
 
 ```bash
 # Me avise quando alguém pedir orçamento
-curl -X POST $MM/monitors -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -d '{"name":"Orçamentos","trigger":{"type":"keyword","value":"orçamento, preço, quanto custa"},"action":{"type":"notify"},"cooldownMinutes":10}'
+mm POST $MM/monitors --data '{"name":"Orçamentos","trigger":{"type":"keyword","value":"orçamento, preço, quanto custa"},"action":{"type":"notify"},"cooldownMinutes":10}'
 
 # Resumo para mim se o cliente ficar 1h sem resposta
-curl -X POST $MM/monitors -H "x-api-key: $KEY" -H 'content-type: application/json' \
-  -d '{"name":"Cliente esperando","contactWaId":"5534999998888","trigger":{"type":"silence","minutes":60},"action":{"type":"summary","hours":24}}'
+mm POST $MM/monitors --data '{"name":"Cliente esperando","contactWaId":"5534999998888","trigger":{"type":"silence","minutes":60},"action":{"type":"summary","hours":24}}'
 ```
 
 O webhook recebe:
@@ -140,13 +168,19 @@ Os avisos para você saem como texto quando você falou com o número nas últim
 2. Cadastre o número que a API vai usar. Ele não pode estar em uso no app do WhatsApp. Anote o **Phone number ID** (`WA_PHONE_NUMBER_ID`).
 3. No Business Manager, crie um **usuário do sistema** com as permissões `whatsapp_business_messaging` e `whatsapp_business_management` e gere um token permanente (`WA_ACCESS_TOKEN`). O token temporário do painel vence em 24h.
 4. Em App > Configurações > Básico, copie a **Chave secreta do app** (`WA_APP_SECRET`) e preencha as URLs:
-   - Política de privacidade: https://pedro-bigz.github.io/message-manager/privacidade.html
-   - Termos de serviço: https://pedro-bigz.github.io/message-manager/termos.html
-   - Exclusão de dados: https://pedro-bigz.github.io/message-manager/exclusao.html
+   - Política de privacidade: https://zforgehq.github.io/message-manager/privacidade.html
+   - Termos de serviço: https://zforgehq.github.io/message-manager/termos.html
+   - Exclusão de dados: https://zforgehq.github.io/message-manager/exclusao.html
 5. Em WhatsApp > Configuração > Webhook, informe `https://SEU_HOST/webhook` e o mesmo texto de `WA_VERIFY_TOKEN`, e assine o campo **messages**.
 6. Crie os templates que for usar nos disparos (e o de aviso, se quiser) em WhatsApp > Modelos de mensagem.
 
 ## Rodar localmente
+
+A `@zforgehq/tessera` vem do GitHub Packages. O `.npmrc` do projeto só aponta o escopo para lá; o token (escopo `read:packages`, com acesso à organização zforgehq) fica no seu `~/.npmrc`:
+
+```ini
+//npm.pkg.github.com/:_authToken=ghp_...
+```
 
 ```bash
 corepack enable
@@ -154,6 +188,7 @@ pnpm install
 cp .env.example .env    # preencha; para testar sem a Meta use WA_DRY_RUN=true
 docker compose up -d db # ou aponte DATABASE_URL para outro Postgres
 pnpm start:dev          # aplica as migrações e sobe em http://localhost:3000
+pnpm access create eu   # seu acesso à API
 ```
 
 Para a Meta alcançar o webhook na sua máquina, exponha a porta com um túnel HTTPS (`cloudflared tunnel --url http://localhost:3000`, por exemplo).
@@ -162,7 +197,7 @@ Testes:
 
 ```bash
 pnpm test -- --maxWorkers=2   # unitários
-node scripts/smoke.mjs        # ponta a ponta, com a API local em WA_DRY_RUN (veja o cabeçalho do script)
+MM_KEY_ID=... MM_SECRET_KEY=... node scripts/smoke.mjs   # ponta a ponta, com a API local em WA_DRY_RUN (veja o cabeçalho do script)
 ```
 
 ## Onde hospedar barato
@@ -177,17 +212,19 @@ A API precisa ficar **sempre ligada**: a Meta entrega cada mensagem por webhook 
 | Render Free | US$ 0 | Bom para testar | Dorme após 15 min sem acesso e leva 30 s ou mais para acordar: não use em produção |
 | n8n Cloud Starter | ~€20–24/mês, 2.500 execuções | Nada para administrar | Caro para este uso, e cada mensagem que passa por ele conta como execução |
 
-**Recomendação:** uma VM só com `docker compose` (Oracle grátis se conseguir a máquina; senão, uma VPS de ~€5). Rodar o **n8n self-hosted** (edição Community, grátis) ao lado da API. Não vale pagar o n8n Cloud: a API já faz a leitura, os resumos, os disparos e os monitores, e o n8n entra só para ações extras (planilha, e-mail, CRM, agenda), recebendo os webhooks dos monitores e chamando a API com a `x-api-key`.
+**Recomendação:** uma VM só com `docker compose` (Oracle grátis se conseguir a máquina; senão, uma VPS de ~€5). Rodar o **n8n self-hosted** (edição Community, grátis) ao lado da API. Não vale pagar o n8n Cloud: a API já faz a leitura, os resumos, os disparos e os monitores, e o n8n entra só para ações extras (planilha, e-mail, CRM, agenda), recebendo os webhooks dos monitores e chamando a API com requisições assinadas (um acesso próprio para ele).
 
 ```bash
 # Na VPS (Docker instalado, domínio apontando para o IP, portas 80 e 443 abertas)
-git clone https://github.com/pedro-bigz/message-manager.git && cd message-manager
+git clone https://github.com/zforgehq/message-manager.git && cd message-manager
 cp .env.example .env && nano .env            # preencha, inclusive PUBLIC_HOST
+nano ~/.npmrc                                # token do GitHub Packages (o build lê como secret)
 docker compose --profile https up -d --build # API + Postgres + HTTPS automático (Caddy)
+docker compose exec api node dist/access/access.cli.js create eu
 docker compose --profile https --profile n8n up -d   # com o n8n (acesse por túnel SSH: ssh -L 5678:127.0.0.1:5678 vps)
 ```
 
-No Railway: crie o serviço a partir do repositório (ele usa o `Dockerfile`), adicione as variáveis do `.env.example` com `DATABASE_URL` do Neon e `DATABASE_SSL=true`, e use a URL pública do serviço no webhook da Meta.
+No Railway: crie o serviço a partir do repositório (ele usa o `Dockerfile`), adicione as variáveis do `.env.example` com `DATABASE_URL` do Neon e `DATABASE_SSL=true`, e use a URL pública do serviço no webhook da Meta. O build precisa do secret `npmrc` com a linha do token do GitHub Packages: confira na documentação do Railway como expor uma variável como secret de build do Docker.
 
 ### Outros custos
 
@@ -197,6 +234,7 @@ No Railway: crie o serviço a partir do repositório (ele usa o `Dockerfile`), a
 ## Segurança e privacidade
 
 - O texto das mensagens fica cifrado no banco (AES-256-GCM com `DATA_KEY`). Guarde a `DATA_KEY` fora do servidor: sem ela as mensagens gravadas não podem ser lidas.
+- As rotas da API exigem requisição assinada pela Tessera, com proteção contra replay (nonce) e janela de 5 min. Segredos dos acessos ficam cifrados no banco (`HMAC_SECRET_CIPHER_KEY`); trocar essa chave invalida todos os acessos.
 - O webhook só aceita eventos com `X-Hub-Signature-256` válido (HMAC com o App Secret) e do `WA_PHONE_NUMBER_ID` configurado.
 - O texto das conversas vai para a Anthropic só quando um resumo ou relatório é gerado. Isso está declarado na política de privacidade (seção 5).
 - O prompt dos resumos trata as mensagens como conteúdo de terceiros e manda o modelo ignorar instruções escritas nelas.

@@ -1,14 +1,14 @@
 import { Controller, ForbiddenException, Get, HttpCode, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import type { RawBodyRequest } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { Public } from '../common/api-key.guard';
+import { HmacPublic } from '@zforgehq/tessera/nest';
 import { config } from '../config';
 import { InboundService } from './inbound.service';
 import { verifyMetaSignature } from './signature';
 import { parseWebhook } from './webhook.parser';
 
 /** Endpoint que a Meta chama (configure a URL https://SEU_HOST/webhook no app da Meta). */
-@Public()
+@HmacPublic()
 @Controller('webhook')
 export class WebhookController {
   constructor(private readonly inbound: InboundService) {}

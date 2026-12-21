@@ -1,7 +1,6 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
 import { AiModule } from './ai/ai.module';
-import { ApiKeyGuard } from './common/api-key.guard';
+import { AuthModule } from './access/auth.module';
 import { ContactsController } from './contacts/contacts.controller';
 import { DatabaseModule } from './db/database.module';
 import { DispatchModule } from './dispatch/dispatch.module';
@@ -14,9 +13,8 @@ import { ReportsModule } from './reports/reports.module';
 import { WebhookModule } from './whatsapp/webhook.module';
 
 @Module({
-  imports: [DatabaseModule, CoreModule, AiModule, ReportsModule, DispatchModule, MonitorsModule, WebhookModule, MaintenanceModule],
+  imports: [DatabaseModule, AuthModule, CoreModule, AiModule, ReportsModule, DispatchModule, MonitorsModule, WebhookModule, MaintenanceModule],
   controllers: [ContactsController, MessagesController],
-  providers: [{ provide: APP_GUARD, useClass: ApiKeyGuard }],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {

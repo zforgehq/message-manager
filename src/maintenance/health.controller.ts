@@ -1,8 +1,8 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
-import { Public } from '../common/api-key.guard';
+import { HmacPublic } from '@zforgehq/tessera/nest';
 import { Database } from '../db/database.service';
 
-@Public()
+@HmacPublic()
 @Controller('health')
 export class HealthController {
   constructor(private readonly db: Database) {}

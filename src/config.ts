@@ -22,8 +22,8 @@ const schema = z.object({
   DATABASE_URL: z.string().url('DATABASE_URL deve ser uma URL postgres://'),
   DATABASE_SSL: bool('false'),
 
-  /** Chave das rotas da API (header x-api-key). */
-  API_KEY: z.string().min(32, 'API_KEY precisa de pelo menos 32 caracteres'),
+  /** Chave mestra que cifra os segredos dos acessos da Tessera. Gere com: npx @zforgehq/tessera generate-master-key */
+  HMAC_SECRET_CIPHER_KEY: z.string().min(32, 'HMAC_SECRET_CIPHER_KEY precisa de pelo menos 32 caracteres'),
   /** 32 bytes em base64 para cifrar o conteúdo das mensagens no banco. */
   DATA_KEY: z
     .string()

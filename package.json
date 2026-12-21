@@ -11,7 +11,9 @@
     "start:prod": "node dist/main.js",
     "db:migrate": "tsx src/db/migrate.cli.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "jest"
+    "test": "jest",
+    "access": "tsx src/access/access.cli.ts",
+    "access:prod": "node dist/access/access.cli.js"
   },
   "jest": {
     "preset": "ts-jest",
@@ -25,6 +27,7 @@
     "@nestjs/core": "^11.2.14",
     "@nestjs/platform-express": "^11.2.14",
     "@nestjs/schedule": "^12.0.4",
+    "@zforgehq/tessera": "0.4.0",
     "helmet": "^9.0.0",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",

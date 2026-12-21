@@ -19,7 +19,10 @@ services:
       retries: 20
 
   api:
-    build: .
+    build:
+      context: .
+      # Token do GitHub Packages para instalar @zforgehq/tessera (só no build).
+      secrets: [npmrc]
     restart: unless-stopped
     env_file: .env
     environment:
@@ -54,11 +57,17 @@ services:
       GENERIC_TIMEZONE: America/Sao_Paulo
       TZ: America/Sao_Paulo
       N8N_SECURE_COOKIE: "false"
-      # O n8n chama a API pela rede interna: http://api:3000 com o header x-api-key.
+      # O n8n chama a API pela rede interna (http://api:3000) com requisições assinadas
+      # pela Tessera; veja scripts/tessera-sign.js para o Code node.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
     ports:
       - "127.0.0.1:5678:5678"
     volumes:
       - n8n-data:/home/node/.n8n
+
+secrets:
+  npmrc:
+    file: ${NPMRC_PATH:-${HOME}/.npmrc}
 
 volumes:
   db-data:
